@@ -22,7 +22,7 @@ import { CONTEXT_PREFIX as contextPrefix, CONTEXT_SUFFIX as contextSuffix, injec
 export const name = PACKAGE;
 export const inject = ["tools", "typert"];
 
-const tab = z.string().optional().describe("Referenced dsh-browser:// tab. Omit if only one is selected.");
+const tab = z.string().optional().describe("Referenced dsh-browser:// tab. Defaults to the only authorized tab or the most recently used authorized tab.");
 const readArgs = z.object({ tab, mode: z.enum(["auto", "dom"]).optional(),
   scope: z.enum(["body", "main"]).optional().describe("main opts into a unique visible main landmark; default body retains navigation and dialogs."),
   selector: z.string().optional(), query: z.string().optional(),
@@ -209,29 +209,75 @@ export async function apply(ctx, config = {}) {
   ctx.provide("browserTabs", service);
   ctx.typert.register(hostContribution);
 
-  function select(args, exec) {
-    const allowed = grants.get(exec.agent.session.id);
-    const bind = ref => { annotations.bind(ref, { sessionId: exec.agent.session.id, title: exec.agent.session.title || "当前会话" }); return ref; };
-    if (args.tab && allowed.has(args.tab)) return bind(args.tab);
-    if (!args.tab && allowed.size === 1) return bind([...allowed][0]);
-    if (!args.tab) {
-      const live = [...allowed].filter(ref => {
-        try { bridge.resolve(ref); return true; } catch { return false; }
-      });
-      if (live.length === 1) return bind(live[0]);
+  // Which tab the conversation used last. When several tabs are authorized and the call names
+  // none, the most recently used one is selected instead of failing with "several tabs".
+  const recentTabs = new Map();
+  function touchRecentTab(sessionId, ref) {
+    if (!sessionId || !ref) return;
+    let history = recentTabs.get(sessionId);
+    if (!history) { history = new Set(); recentTabs.set(sessionId, history); }
+    history.delete(ref);
+    history.add(ref);
+    while (history.size > 64) history.delete(history.values().next().value);
+    recentTabs.delete(sessionId);
+    recentTabs.set(sessionId, history);
+    while (recentTabs.size > 200) recentTabs.delete(recentTabs.keys().next().value);
+  }
+
+  function pickDefaultTab(sessionId, allowed) {
+    if (allowed.size === 1) return [...allowed][0];
+    const live = [];
+    for (const candidate of allowed) {
+      try { live.push({ ref: candidate, tab: bridge.resolve(candidate)?.tab }); } catch { /* offline */ }
     }
+    if (live.length === 1) return live[0].ref;
+    const pool = live.length ? live : [...allowed].map(ref => ({ ref }));
+    const history = recentTabs.get(sessionId);
+    if (history?.size) {
+      const poolSet = new Set(pool.map(item => item.ref));
+      const recent = [...history];
+      for (let index = recent.length - 1; index >= 0; index--) {
+        if (poolSet.has(recent[index])) return recent[index];
+      }
+    }
+    let best = pool.at(-1);
+    let bestAccess = -1;
+    for (const item of pool) {
+      const accessed = item.tab?.lastAccessed || 0;
+      if (accessed > bestAccess || (accessed === bestAccess && item.tab?.active && !best.tab?.active)) {
+        bestAccess = accessed;
+        best = item;
+      }
+    }
+    return best.ref;
+  }
+
+  function select(args, exec) {
+    const sessionId = exec.agent.session.id;
+    const allowed = grants.get(sessionId);
+    const bind = ref => { annotations.bind(ref, { sessionId, title: exec.agent.session.title || "当前会话" }); return ref; };
+    if (args.tab && allowed.has(args.tab)) { touchRecentTab(sessionId, args.tab); return bind(args.tab); }
     if (!allowed.size) {
       throw new Error("No browser tab is authorized in this conversation. Open one with browser_open, or ask the user to select a tab with @ before controlling it.");
     }
-    if (!args.tab) throw new Error("Several browser tabs are authorized; pass the tab reference the user cited.");
+    if (!args.tab) {
+      const ref = pickDefaultTab(sessionId, allowed);
+      touchRecentTab(sessionId, ref);
+      return bind(ref);
+    }
     throw new Error("That tab was not referenced by the user in this conversation. Only tabs selected with @, or tabs this conversation opened with browser_open, can be controlled.");
   }
 
   function authorizeUploads(steps, exec) {
     const sources = uploadSources.get(exec.agent.session.id);
     for (const step of steps) if (["upload", "drop"].includes(step.op)) for (const file of step.files || []) {
+      if (process.platform === "win32" && !/^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(file)) {
+        throw new Error("Upload paths on Windows must include a drive letter or UNC root.");
+      }
       const literal = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const pattern = new RegExp(literal + '(?=$|[\\s"\'\`<>\\]\\),;，。])', process.platform === "win32" ? "i" : "");
+      // The left boundary matters too: a path quoted inside a URL or another path must not
+      // count as the user naming this file.
+      const pattern = new RegExp(`(?<![A-Za-z0-9._~:/\\\\-])${literal}(?=$|[\\s"'\`<>\\]\\),;，。])`, process.platform === "win32" ? "i" : "");
       if (!sources || ![...sources.values()].some(value => pattern.test(value))) throw new Error("Upload discloses local files to this website. Ask the user to provide the exact absolute file path in this conversation before uploading it.");
     }
   }
@@ -257,6 +303,7 @@ export async function apply(ctx, config = {}) {
       const anchor = args.tab ? select(args, exec) : undefined;
       const opened = await bridge.openTab(anchor, args.url, { active: args.active });
       await grants.allow(exec.agent.session.id, [opened.ref]);
+      touchRecentTab(exec.agent.session.id, opened.ref);
       // Remember it so only this conversation can close it again.
       const mine = openedTabs.get(exec.agent.session.id) || new Set();
       mine.add(opened.ref);
@@ -287,6 +334,7 @@ export async function apply(ctx, config = {}) {
         } catch (error) { skipped.push({ ref, reason: error.message }); continue; }
         mine.delete(ref);
         await grants.revoke(sessionId, [ref]);
+        recentTabs.get(sessionId)?.delete(ref);
       }
       if (!mine.size) openedTabs.delete(sessionId);
       return { closed, ...(skipped.length ? { skipped } : {}), remaining: mine.size };

@@ -247,7 +247,7 @@ After referencing a page, you can ask:
 | `browser_webmcp_list` | Discover or narrow page tools with `query`; reuse an existing catalog while it remains valid. |
 | `browser_webmcp_call` | Call a matching page tool using `catalog`, `name` and `arguments`; success returns `nextCatalog` for another call. |
 
-When multiple tabs are authorized, pass the selected tab's reference as `tab`.
+When several tabs are authorized, a call that omits `tab` uses the one this conversation most recently used; pass `tab` to choose another.
 
 ### Annotations and App Control
 

@@ -222,7 +222,7 @@ npm run build
 | `browser_webmcp_list` | 发现页面工具，或通过 `query` 缩小工具目录；目录有效时可直接复用。 |
 | `browser_webmcp_call` | 用 `catalog`、`name`、`arguments` 调用匹配的页面工具，成功后返回 `nextCatalog` 供下一次调用。 |
 
-同时授权了多个标签页时，工具调用需要通过 `tab` 指定已引用的页面。
+同时授权了多个标签页时，工具调用不传 `tab` 会用本会话最近用过的那个；想换一个就传 `tab` 指定。
 
 ### 0.6.0 新增能力：`browser_close`
 

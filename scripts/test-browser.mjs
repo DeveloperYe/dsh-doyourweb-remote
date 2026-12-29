@@ -275,6 +275,13 @@ try {
   await assert.rejects(engine.act(tab.ref, { snapshot: preflightRead.snapshot, steps: [
     { op: "navigate", value: "javascript:alert(1)" },
   ] }), /HTTP\/HTTPS or local file URL[\s\S]*No actions were performed/);
+  await assert.rejects(engine.act(tab.ref, { snapshot: preflightRead.snapshot, steps: [
+    { op: "click", selector: "#name" },
+    { op: "fill", selector: "#name" },
+  ] }), /fill requires a string in step\.value[\s\S]*No actions were performed/);
+  await assert.rejects(engine.act(tab.ref, { snapshot: preflightRead.snapshot, steps: [
+    { op: "press" },
+  ] }), /press requires a string in step\.value[\s\S]*No actions were performed/);
 
   // A read scope that matches several roots must say so instead of failing with a raw locator error.
   await assert.rejects(engine.read(tab.ref, { selector: "nav, main" }), /Read scope matches multiple elements/);

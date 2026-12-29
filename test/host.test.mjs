@@ -34,3 +34,5 @@ test("host references and read tools prefer WebMCP and retain explicit DOM fallb
   () => lifecycle("routing", /PASS: host context and browser_read discover/));
 test("upload tool and batches only disclose exact user-supplied paths to selected tabs",
   () => lifecycle("upload-policy", /PASS: uploads require/));
+test("an unnamed tab follows the most recently used authorized tab",
+  () => lifecycle("recent-tab", /PASS: with several authorized tabs/));

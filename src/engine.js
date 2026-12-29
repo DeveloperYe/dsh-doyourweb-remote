@@ -143,8 +143,11 @@ export class BrowserEngine {
     const before = await this.document(page);
     if (!canControl(before.url)) throw new Error("This tab navigated to an unsupported URL");
     // The document body specifically: a shadow root can contain its own body element, and a bare
-    // "body" locator then matches several nodes and fails with a strict mode violation.
+    // "body" locator then matches several nodes and fails with a strict mode violation. Even
+    // xpath=/html/body can match more than one node on a page, so take the first: the default
+    // root is a convenience, while an explicit selector keeps its strict uniqueness check.
     let root = page.locator("xpath=/html/body");
+    if (typeof root.first === "function") root = root.first();
     if (options.scope === "main") {
       const main = page.locator("main, [role='main']");
       if (await main.count() === 1 && await main.isVisible()) root = main;
@@ -366,14 +369,18 @@ export class BrowserEngine {
         throw new Error("Snapshot is stale. Call browser_read before acting; no actions were performed.");
       }
       if (state.refsAvailable === false && options.steps.some(step => step.ref || step.toRef)) throw new Error("Handle receipt withheld element refs. Read its cursor before using refs, or continue with selectors; old refs must not be reused.");
-      // Validate every navigation before the first action runs. Failing at step N used to leave the
-      // earlier steps' effects behind, which is worse than refusing the whole batch up front.
-      for (const step of options.steps) if (step.op === "navigate") {
-        if (!step.value?.trim()) {
-          throw new Error('navigate requires a URL in step.value, for example {"op":"navigate","value":"https://example.com"}. No actions were performed.');
-        }
-        if (!canControl(step.value)) {
-          throw new Error("navigate step.value must be an HTTP/HTTPS or local file URL. No actions were performed.");
+      // Validate the whole batch before the first action runs. Failing at step N used to leave the
+      // earlier steps' effects behind, which is worse than refusing the batch up front.
+      for (const step of options.steps) {
+        if (step.op === "navigate") {
+          if (!step.value?.trim()) {
+            throw new Error('navigate requires a URL in step.value, for example {"op":"navigate","value":"https://example.com"}. No actions were performed.');
+          }
+          if (!canControl(step.value)) {
+            throw new Error("navigate step.value must be an HTTP/HTTPS or local file URL. No actions were performed.");
+          }
+        } else if (["fill", "press", "select"].includes(step.op) && typeof step.value !== "string") {
+          throw new Error(`${step.op} requires a string in step.value. No actions were performed.`);
         }
       }
       const uploads = new Map();

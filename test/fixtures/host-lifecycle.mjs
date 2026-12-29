@@ -116,6 +116,21 @@ try {
     await assert.rejects(act.execute({ snapshot: "current", steps: [{ op: "drop", selector: "#drop" }] }, { agent }), /requires files/);
     await assert.rejects(act.execute({ snapshot: "current", steps: [{ op: "drag", selector: "#start" }] }, { agent }), /requires toRef/);
     await assert.rejects(tools.get("browser_network_requests").execute({ action: "start" }, { agent: { session: { id: "other" } } }), /No browser tab is authorized/);
+    if (process.platform === "win32") {
+      // Windows needs a drive letter or UNC root: "\files\x" is rooted but not an absolute path.
+      const bareAgent = { session: { id: "upload-bare-session" } };
+      const bareUser = { id: "upload-bare-user", source: { kind: "user" },
+        content: [{ type: "text", text: `Upload \\files\\report.txt from @[Tab](${ref})` }] };
+      await root.waterfall("agent/pre-step", { agent: bareAgent }, () => Promise.resolve({ kind: "enter", messages: [bareUser] }));
+      await assert.rejects(upload.execute({ ...args, files: ["\\files\\report.txt"] }, { agent: bareAgent }),
+        /drive letter or UNC root/);
+      // The old check only anchored the right edge: this path hides inside a longer token.
+      const hiddenAgent = { session: { id: "upload-hidden-session" } };
+      const hiddenUser = { id: "upload-hidden-user", source: { kind: "user" },
+        content: [{ type: "text", text: `see prefixC:\\files\\report.txt from @[Tab](${ref})` }] };
+      await root.waterfall("agent/pre-step", { agent: hiddenAgent }, () => Promise.resolve({ kind: "enter", messages: [hiddenUser] }));
+      await assert.rejects(upload.execute(args, { agent: hiddenAgent }), /exact absolute file path/);
+    }
     await fiber.dispose(); console.log("PASS: uploads require a selected tab and exact user-supplied file paths.");
   } else if (process.argv[3] === "default-injection") {
     // Default config: the reference authorises the tab and nothing is pasted into the chat.
@@ -170,6 +185,28 @@ try {
     await assert.rejects(async () => tools.get("browser_read").execute({ tab: ref, limit: 400 }, { agent }), /offline/i);
     await second.dispose();
     console.log("PASS: a cited tab stays authorized for the conversation across steps and restarts.");
+  } else if (process.argv[3] === "recent-tab") {
+    WebMCP.prototype.list = async () => ({ supported: false, tools: [] });
+    const reads = [];
+    BrowserBridge.prototype.resolve = ref => ({ tab: { ref, lastAccessed: ref.endsWith("/2") ? 100 : 50, active: false } });
+    BrowserEngine.prototype.read = async ref => { reads.push(ref); return { tab: ref, content: "Page" }; };
+    const fiber = root.plugin(plugin); await fiber.await();
+    const agent = { session: { id: "recent-session" } };
+    const [first, second] = ["dsh-browser://runtime/1", "dsh-browser://runtime/2"];
+    const user = { id: "recent-user", source: { kind: "user" },
+      content: [{ type: "text", text: `@[A](${first}) @[B](${second})` }] };
+    await root.waterfall("agent/pre-step", { agent }, () => Promise.resolve({ kind: "enter", messages: [user] }));
+    const read = tools.get("browser_read");
+    await read.execute({ limit: 400 }, { agent });
+    assert.equal(reads.at(-1), second, "no history yet: the most recently accessed tab wins");
+    await read.execute({ tab: first, limit: 400 }, { agent });
+    await read.execute({ limit: 400 }, { agent });
+    assert.equal(reads.at(-1), first, "the tab used last is preferred over access time");
+    await read.execute({ tab: second, limit: 400 }, { agent });
+    await read.execute({ limit: 400 }, { agent });
+    assert.equal(reads.at(-1), second, "and switching again follows the conversation");
+    await fiber.dispose();
+    console.log("PASS: with several authorized tabs an unnamed tab follows the most recently used one.");
   } else {
     if (rejectRegistration) {
       const failed = root.plugin(plugin);

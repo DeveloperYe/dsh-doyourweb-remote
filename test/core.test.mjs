@@ -269,6 +269,20 @@ test("stale snapshot rejects before any action", async () => {
   assert.deepEqual(actions, []);
 });
 
+test("the default read root takes the first body node instead of failing on several", async () => {
+  const page = { evaluate: async () => ({ epoch: 1, url: "https://example.com" }), title: async () => "Two bodies",
+    url: () => "https://example.com",
+    locator: selector => {
+      assert.equal(selector, "xpath=/html/body");
+      const root = { ariaSnapshot: async () => { throw new Error("strict mode violation: resolved to 2 elements"); } };
+      root.first = () => ({ ariaSnapshot: async () => '- heading "Primary"' });
+      return root;
+    } };
+  const engine = new BrowserEngine({ page: async () => page });
+  const result = await engine.read("tab");
+  assert.match(result.content, /Primary/);
+});
+
 test("read budgets include escaped content and long metadata without losing pagination", async () => {
   const url = `https://example.com/${"x".repeat(20000)}`;
   const text = '- paragraph: "<untrusted>"\n'.repeat(40);
