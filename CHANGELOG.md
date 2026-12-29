@@ -1,5 +1,18 @@
 # 更新记录
 
+## 0.9.21 · 2026-12-30
+
+**把 "Snapshot is stale" 说清楚。** 这是过去 7 天远程浏览器工具里出现最多的报错（135 条异常里有 54 条）。
+扫会话日志发现 42 条发生在距上一次浏览器调用 ≥118 秒之后：`idleTimeoutMs` 默认 120000（2 分钟），
+到点释放调试连接时 `engine.onRelease` 删除快照；下一次操作仍拿旧 snapshot id 就报 stale。另有
+`observe:"summary"` 不产生新快照、上一次 `browser_read` 替换快照等情况。
+
+- `dropRelay(relay, reason)` 区分释放原因（定时器传 "idle"）；`engine.expired` 记下最近失效的快照 id 与原因。
+- `engine.staleReason()` 按情形给出可执行说明：空闲超过 N 秒调试连接已释放 / 上一次 `browser_act` 已消费快照
+  （`observe:summary` 不生成新快照） / 新的 `browser_read` 已替换 / 页面导航或重载。原句 "Snapshot is stale…" 保留在每种里。
+- `browser_read` 的 stale cursor 报错也带上原因。
+- 新增测试：idle 释放后 act 的报错含 idle / connection released / browser_read；`observe:"summary"` 后再用旧快照的报错含 summary。
+
 ## 0.9.20 · 2026-12-30
 
 **远程上传适配**：此前 `connectOverCDP` 无条件带 `isLocal: true`，前提是浏览器与 DSH 同机、共享文件系统。远程扩展经 wss 连接时这个前提不成立 —— `DOM.setFileInputFiles` 里发的是 DSH 主机的绝对路径，远程浏览器在自己的机器上找不到，远程上传会失败。

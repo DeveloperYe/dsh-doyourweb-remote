@@ -42,7 +42,7 @@ const server = createServer((req, response) => {
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const fixtureUrl = `http://127.0.0.1:${server.address().port}`;
-const bridge = new BrowserBridge({ home: path.join(home, "bridge"), port: 43188, idleTimeoutMs: 500 });
+const bridge = new BrowserBridge({ home: path.join(home, "bridge"), port: 43188, idleTimeoutMs: 30000 });
 let browser;
 async function launchBrowser() {
   return chromium.launchPersistentContext(path.join(home, "profile"), {
@@ -440,10 +440,15 @@ try {
     engine.snapshot = snapshot;
     console.log("PASS: native WebMCP-first routing without DOM snapshots, ordinary-page fallback, cached discovery, chained single-use tokens, schema validation, iframe exclusion, cancellation, bounded output and stale tools/navigation through the real extension/CDP bridge.");
   } finally { await webmcp.close(); }
+  // Measure the idle release against a short timeout, then restore a roomy one so the
+  // read -> act handoff in the remaining sections cannot race the 500 ms timer.
+  bridge.idleTimeoutMs = 500;
+  bridge.release(tab.ref);
   for (let index = 0; index < 100 && bridge.relays.size; index++) await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(bridge.relays.size, 0, "idle connections release the debugger");
   assert.equal(engine.states.has(tab.ref), false, "idle snapshots are released too");
   assert.equal(page.isClosed(), false);
+  bridge.idleTimeoutMs = 30000;
   await engine.read(tab.ref);
   assert.equal(bridge.relays.size, 1, "another read safely reconnects after detach");
   await bridge.close();

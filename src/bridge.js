@@ -1042,10 +1042,10 @@ export class BrowserBridge extends EventEmitter {
     ws.on("close", () => this.dropRelay(relay));
   }
 
-  dropRelay(relay) {
+  dropRelay(relay, reason = "detached") {
     if (!this.relays.delete(relay.pathname)) return this.detachments.get(relay.ref);
     clearTimeout(relay.idleTimer);
-    this.emit("release", relay.ref);
+    this.emit("release", relay.ref, reason);
     const cleanup = (async () => {
       try { await this.beforeRelease?.(relay.ref); } catch { /* Detach must finish even if a page has already gone away. */ }
       relay.ws?.close();
@@ -1064,7 +1064,7 @@ export class BrowserBridge extends EventEmitter {
     const relay = [...this.relays.values()].find(relay => relay.ref === ref);
     if (!relay) return;
     clearTimeout(relay.idleTimer);
-    relay.idleTimer = setTimeout(() => void this.dropRelay(relay), this.idleTimeoutMs);
+    relay.idleTimer = setTimeout(() => void this.dropRelay(relay, "idle"), this.idleTimeoutMs);
     relay.idleTimer.unref();
   }
 

@@ -95,6 +95,29 @@ test("idle release drops the debugger and cached snapshot without closing the ta
   } finally { engine.close?.(); await bridge.close(); }
 });
 
+test("a snapshot expired by the idle release says why instead of a bare stale error", async () => {
+  const bridge = new BrowserBridge({ idleTimeoutMs: 5 });
+  const ref = "dsh-browser://runtime/7";
+  const page = { evaluate: async () => ({ epoch: 1, url: "https://example.com" }), title: async () => "Idle",
+    locator: () => ({ ariaSnapshot: async () => '- button "Save" [ref=e1]' }) };
+  const profile = { id: "runtime", ws: { readyState: WebSocket.OPEN }, tabs: new Map([[7, { id: 7 }]]) };
+  bridge.profiles.set(profile.id, profile);
+  bridge.relays.set("/test", { ref, pathname: "/test", profile, tabId: 7, ready: Promise.resolve(page) });
+  bridge.request = async () => {};
+  const engine = new BrowserEngine(bridge);
+  try {
+    const read = await engine.read(ref);
+    for (let index = 0; index < 100 && bridge.relays.size; index++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(engine.states.has(ref), false, "idle release still invalidates the snapshot");
+    bridge.page = async () => page;
+    bridge.cdp = undefined; // no live debugger channel left to instrument
+    await assert.rejects(engine.act(ref, { snapshot: read.snapshot, steps: [{ op: "click", ref: "e1" }] }),
+      /idle[\s\S]*debugger connection was released[\s\S]*browser_read/);
+  } finally { engine.close?.(); await bridge.close(); }
+});
+
 test("unapproved pairing sockets close on expiry or denial without waiting for setup refresh", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "dsh-pairing-socket-"));
   const home = path.join(root, "bridge");

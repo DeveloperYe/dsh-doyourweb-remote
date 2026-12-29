@@ -92,6 +92,9 @@ export class BrowserEngine {
     this.snapshotChars = readChars;
     this.artifactDir = artifactDir;
     this.states = new Map();
+    // Why the most recent snapshot for a tab went away: releasing the idle debugger
+    // connection, or an action / newer read consuming it. Lets the stale error say which.
+    this.expired = new Map();
     this.queues = new Map();
     this.receipts = new Map();
     this.networks = new Map();
@@ -101,7 +104,10 @@ export class BrowserEngine {
     this.viewports = new Map();
     // Playwright keeps its own cursor position, but we need one to draw a human-looking path.
     this.pointerAt = new Map();
-    this.onRelease = ref => { this.states.delete(ref); this.networks.get(ref)?.close(); this.networks.delete(ref);
+    this.onRelease = (ref, reason = "detached") => {
+      const previous = this.states.get(ref);
+      if (previous) this.expired.set(ref, { id: previous.id, reason: reason === "idle" ? "idle" : "detached" });
+      this.states.delete(ref); this.networks.get(ref)?.close(); this.networks.delete(ref);
       this.viewports.delete(ref); this.pointerAt.delete(ref); };
     this.bridge.on?.("release", this.onRelease);
   }
@@ -109,6 +115,7 @@ export class BrowserEngine {
   close() {
     this.bridge.off?.("release", this.onRelease);
     this.states.clear();
+    this.expired.clear();
     this.receipts.clear();
     for (const capture of this.networks.values()) capture.close();
     this.networks.clear();
@@ -166,6 +173,7 @@ export class BrowserEngine {
     if (before.epoch !== after.epoch || before.url !== after.url) throw new Error("Page navigated while reading; read it again");
     const state = { id: randomUUID().slice(0, 8), text, ...after, title: await page.title(), ref };
     this.states.set(ref, state);
+    this.expired.delete(ref);
     return state;
   }
 
@@ -178,7 +186,7 @@ export class BrowserEngine {
         const state = this.states.get(ref);
         const document = await this.document(page);
         if (!state || state.id !== id || document.epoch !== state.epoch || document.url !== state.url) {
-          throw new Error("Snapshot cursor is stale; read the page again without cursor");
+          throw new Error(`Snapshot cursor is stale; read the page again without cursor. ${this.staleReason(ref, id, state, document)}`);
         }
         checkpoint(signal);
         const chunk = boundedChunk(state, Number(offset), limit, { tab: ref,
@@ -359,6 +367,32 @@ export class BrowserEngine {
     throw new Error("Action requires ref or selector");
   }
 
+  /**
+   * Say why a snapshot is no longer usable. The bare "stale" message was the most common
+   * confusing browser error: an idle debugger release silently drops the snapshot after two
+   * minutes, and observe:summary / another read replaces it too.
+   */
+  staleReason(ref, snapshot, state, document) {
+    if (state && state.id === snapshot && (document.epoch !== state.epoch || document.url !== state.url)) {
+      return "Snapshot is stale: the page navigated or reloaded since it was read. Call browser_read again; no actions were performed.";
+    }
+    if (state && state.id !== snapshot) {
+      return "Snapshot is stale: a newer browser_read replaced this snapshot. Use the snapshot id returned by the latest read; no actions were performed.";
+    }
+    const expired = this.expired.get(ref);
+    if (expired?.id === snapshot) {
+      if (expired.reason === "idle") {
+        const seconds = Math.max(1, Math.round((this.bridge.idleTimeoutMs || 120000) / 1000));
+        return `Snapshot is stale: the tab had been idle for over ${seconds} s, so its debugger connection was released and the snapshot invalidated. Call browser_read to take a fresh snapshot; no actions were performed.`;
+      }
+      if (expired.reason === "consumed") {
+        return "Snapshot is stale: the previous browser_act already consumed it (actions change the page, and observe:summary returns no new snapshot). Call browser_read before acting again; no actions were performed.";
+      }
+      return "Snapshot is stale: the tab's debugger connection was released. Call browser_read to take a fresh snapshot; no actions were performed.";
+    }
+    return "Snapshot is stale. Call browser_read before acting; no actions were performed.";
+  }
+
   async act(ref, options, signal) {
     return this.serial(ref, () => this.withPage(ref, async (page, actionSignal, activity) => {
       signal = actionSignal;
@@ -366,7 +400,7 @@ export class BrowserEngine {
       const state = this.states.get(ref);
       let document = await this.document(page);
       if (!state || options.snapshot !== state.id || document.epoch !== state.epoch || document.url !== state.url) {
-        throw new Error("Snapshot is stale. Call browser_read before acting; no actions were performed.");
+        throw new Error(this.staleReason(ref, options.snapshot, state, document));
       }
       if (state.refsAvailable === false && options.steps.some(step => step.ref || step.toRef)) throw new Error("Handle receipt withheld element refs. Read its cursor before using refs, or continue with selectors; old refs must not be reused.");
       // Validate the whole batch before the first action runs. Failing at step N used to leave the
@@ -404,6 +438,7 @@ export class BrowserEngine {
       let cancelled = false;
       let uncertainStep;
       // Invalidate before dispatch: cancellation must not leave an old snapshot reusable.
+      this.expired.set(ref, { id: state.id, reason: "consumed" });
       this.states.delete(ref);
       this.receipts.delete(ref);
       for (let index = 0; index < options.steps.length; index++) {

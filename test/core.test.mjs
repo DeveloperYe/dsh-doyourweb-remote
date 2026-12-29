@@ -269,6 +269,15 @@ test("stale snapshot rejects before any action", async () => {
   assert.deepEqual(actions, []);
 });
 
+test("observe:summary consumes the snapshot and a later stale error says so", async () => {
+  const { engine } = fixture();
+  const read = await engine.read("tab");
+  const result = await engine.act("tab", { snapshot: read.snapshot, observe: "summary", steps: [{ op: "click", ref: "e1" }] });
+  assert.equal(result.completed.length, 1);
+  await assert.rejects(engine.act("tab", { snapshot: read.snapshot, steps: [{ op: "click", ref: "e1" }] }),
+    /summary[\s\S]*browser_read/);
+});
+
 test("the default read root takes the first body node instead of failing on several", async () => {
   const page = { evaluate: async () => ({ epoch: 1, url: "https://example.com" }), title: async () => "Two bodies",
     url: () => "https://example.com",
