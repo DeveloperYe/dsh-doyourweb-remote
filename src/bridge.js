@@ -32,6 +32,16 @@ export function sameSecret(actual, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * True when an extension socket came from this machine. Only then do the browser and this
+ * bridge share a filesystem — which is what lets an upload name a path instead of sending bytes.
+ * `remote` is the `address:port` recorded on the websocket upgrade.
+ */
+export function sharesFilesystem(remote) {
+  const address = String(remote || "").replace(/:\d+$/, "");
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -977,9 +987,11 @@ export class BrowserBridge extends EventEmitter {
     const connectionId = `connect-${++this.sequence}`, started = Date.now();
     this.diagnostics.record({ id: connectionId, method: "connectOverCDP", phase: "connect_start" });
     relay.ready = chromium.connectOverCDP(`ws://127.0.0.1:${this.port}${pathname}`, {
-      // The paired extension and this host share the local filesystem. Without
-      // isLocal, Playwright converts upload paths into base64 payloads.
-      isLocal: true,
+      // isLocal promises Playwright that the browser shares this host's filesystem, so it sends
+      // upload paths in DOM.setFileInputFiles. Only a loopback extension qualifies; a remote
+      // browser would resolve that path on its own machine. Without it Playwright reads the
+      // file here and sends its bytes as a payload instead.
+      isLocal: sharesFilesystem(profile.ws?.remote),
       headers: { Authorization: `Bearer ${this.settings.token}` }, timeout: 15000,
     }).then(async browser => {
       relay.browser = browser;

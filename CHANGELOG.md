@@ -1,5 +1,15 @@
 # 更新记录
 
+## 0.9.20 · 2026-12-30
+
+**远程上传适配**：此前 `connectOverCDP` 无条件带 `isLocal: true`，前提是浏览器与 DSH 同机、共享文件系统。远程扩展经 wss 连接时这个前提不成立 —— `DOM.setFileInputFiles` 里发的是 DSH 主机的绝对路径，远程浏览器在自己的机器上找不到，远程上传会失败。
+
+- 现在 `isLocal` 取 `sharesFilesystem(profile.ws?.remote)`：只有回环来源（127.0.0.1 / ::1 / ::ffff:127.0.0.1）的本地扩展仍走路径；远程扩展的 CDP 连接不标 isLocal，Playwright 会在 DSH 主机读文件、把内容转成文件 payload 经加密中继送给浏览器（受其 50 MB 上限）。
+- 双语 README 与 `docs/architecture-optimization.md` 中「文件只走本地路径、不向扩展转发字节」的说法，改为按本机 / 远程两种方式如实描述。
+- 新增 `test/remote-upload.test.mjs`：验证 `sharesFilesystem` 只认回环地址，并断言远程 profile 的 `connectOverCDP` 选项 `isLocal:false`、回环 profile 为 `true`。
+
+0.9.19 的四项（`.first()` 读根、上传白名单左边界、`fill/press/select` 前检、最近标签默认）复核过：都是宿主 / CDP 侧逻辑，远程扩展的 tab 清单本来就带 `active` 与 `lastAccessed`，不依赖本机文件或回环地址。
+
 ## 0.9.19 · 2026-12-29
 
 跟进上游 0.2.4–0.3.1 评估里挑出的四项修复（其余 0.3.x 的侧栏 / 电脑操作迁移不适用，不动）：

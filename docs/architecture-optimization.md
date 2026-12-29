@@ -40,7 +40,7 @@
 
 `browser_act` 的步骤也支持 `op: "upload"`、`files`、`frame`。一批里的所有文件在任何步骤执行前校验，避免填完前半张表单才发现路径不合法。上传可能在选择文件后立即开始，需要用户已授权向该网站披露文件。结果只带文件名，不传文件字节。
 
-本地 extension/CDP 连接设置 Playwright 1.64 的 `isLocal: true`，使 `setInputFiles` 发出 `DOM.setFileInputFiles` 路径命令。默认远程 CDP 模式会转换成文件 payload，因此不能仅凭调用 `setInputFiles` 就宣称路径直传。没有绕过网站或浏览器的文件大小限制，也没有声称 GB 文件“零内存瞬时上传”。
+只有当扩展经**本机回环**接入时，CDP 连接才设 Playwright 1.64 的 `isLocal: true`，使 `setInputFiles` 发出携带本机路径的 `DOM.setFileInputFiles` 命令。**远程浏览器**（经公网 wss 接入）不共享这台主机的文件系统，因此 `isLocal: false`：Playwright 在 DSH 主机读文件、把内容转成文件 payload（受 50 MB 上限约束）经加密中继送给浏览器，而不是把本机路径交给远端去打开。不能一律宣称"路径直传"或"不向扩展转发字节"；没有绕过网站或浏览器的文件大小限制，也没有声称 GB 文件"零内存瞬时上传"。
 
 ## 回执选择
 
